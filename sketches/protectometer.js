@@ -199,6 +199,101 @@ function onLabelEdited(lbl) {
 
 const PRESET_LABEL_INDICES = [0, 2, 3, 4, 5, 6, 7, 8, 9];
 
+// =====================================================================
+// SAVED SLOTS — named setups (text + slider/dial positions) kept in this
+// browser's localStorage. Only changed by naming an empty slot or by its
+// save button; loading one never touches the built-in presets or Custom.
+// Positions are stored as 0–1 fractions so saves survive layout changes.
+// =====================================================================
+const SLOT_COUNT      = 6;
+const SLOT_KEY_PREFIX = 'protectometer:slot:';
+const SLOT_VERSION    = 1;
+const SLOT_NAME_MAX   = 24;
+
+let savedSlots     = [];                      // filled in setup(); null = empty
+let slotNaming     = { index: -1, draft: '' };
+let slotSavedFlash = { index: -1, until: 0 };
+
+function slotPresetKey(i) { return 'slot:' + i; }
+
+function isFrac(n) { return typeof n === 'number' && isFinite(n); }
+function clamp01(n) { return Math.min(1, Math.max(0, n)); }
+
+function readSlot(i) {
+  try {
+    const d = JSON.parse(localStorage.getItem(SLOT_KEY_PREFIX + i));
+    if (!d || d.version !== SLOT_VERSION || typeof d.name !== 'string' || !d.name.trim()) return null;
+    if (!Array.isArray(d.values)  || d.values.length  !== PRESET_LABEL_INDICES.length) return null;
+    if (!Array.isArray(d.sliders) || d.sliders.length !== NUM_CHANNELS || !d.sliders.every(isFrac)) return null;
+    if (!Array.isArray(d.knobs)   || d.knobs.length   !== NUM_CHANNELS || !d.knobs.every(isFrac))   return null;
+    if (!isFrac(d.uncertainty)) return null;
+    return {
+      version: SLOT_VERSION, name: d.name, values: d.values.map(String),
+      sliders: d.sliders.map(clamp01), knobs: d.knobs.map(clamp01), uncertainty: clamp01(d.uncertainty)
+    };
+  } catch (err) { return null; }
+}
+
+function writeSlot(i, data) {
+  try { localStorage.setItem(SLOT_KEY_PREFIX + i, JSON.stringify(data)); return true; }
+  catch (err) { console.warn('Saving slot failed:', err); alert('Sorry, this browser would not save the setup.'); return false; }
+}
+
+// Dial angle -> 0..1. (Angle exactly at START is the fully-turned position.)
+function dialToFrac(a, d) {
+  const off = (normalizeAngle(a) - d.START + TWO_PI) % TWO_PI;
+  if (off < 1e-9 || off > TWO_PI - 1e-9) return 1;
+  if (off <= d.FORBIDDEN) return 0;
+  return clamp01((off - d.FORBIDDEN) / d.ALLOWED);
+}
+function fracToDial(f, d) { return percentToAngle(clamp01(f), d.START, d.FORBIDDEN, d.ALLOWED); }
+function sliderToFrac(s) { return clamp01((SLIDER_TRACK_BOTTOM - s.y) / (SLIDER_TRACK_BOTTOM - SLIDER_TRACK_TOP)); }
+function fracToSlider(f) { return SLIDER_TRACK_BOTTOM - clamp01(f) * (SLIDER_TRACK_BOTTOM - SLIDER_TRACK_TOP); }
+
+function captureSetup(name) {
+  return {
+    version: SLOT_VERSION, name,
+    values:  PRESET_LABEL_INDICES.map(i => editableLabels[i].text),
+    sliders: sliders.map(sliderToFrac),
+    knobs:   sliders.map(s => dialToFrac(s.knobAngle, s)),
+    uncertainty: dialToFrac(lorenzKnob.angle, lorenzKnob)
+  };
+}
+
+function saveSlot(i, name) {
+  const data = captureSetup(name);
+  if (!writeSlot(i, data)) return;
+  savedSlots[i] = data;
+  currentTextPreset = slotPresetKey(i);
+  slotSavedFlash = { index: i, until: millis() + 1500 };
+}
+
+function loadSlot(i) {
+  const d = savedSlots[i];
+  if (!d) return;
+  PRESET_LABEL_INDICES.forEach((li, k) => { editableLabels[li].text = d.values[k]; editableLabels[li].stopEditing(); });
+  sliders.forEach((s, k) => { s.y = fracToSlider(d.sliders[k]); s.knobAngle = fracToDial(d.knobs[k], s); s.draggingSlider = s.draggingKnob = false; });
+  lorenzKnob.angle = fracToDial(d.uncertainty, lorenzKnob); lorenzKnob.dragging = false;
+  currentTextPreset = slotPresetKey(i);
+}
+
+function startSlotNaming(i) {
+  editableLabels.forEach(l => l.stopEditing());
+  slotNaming = { index: i, draft: savedSlots[i] ? savedSlots[i].name : '' };
+}
+
+// Empty slot: naming it saves what is on screen. Filled slot: rename only.
+function commitSlotName() {
+  const i = slotNaming.index, name = slotNaming.draft.trim();
+  slotNaming = { index: -1, draft: '' };
+  if (i < 0 || !name) return;
+  const slot = savedSlots[i];
+  if (!slot) { saveSlot(i, name); return; }
+  if (name === slot.name) return;
+  const renamed = Object.assign({}, slot, { name });
+  if (writeSlot(i, renamed)) { savedSlots[i] = renamed; slotSavedFlash = { index: i, until: millis() + 1500 }; }
+}
+
 function applyTextPreset(key) {
   currentTextPreset = key;
   const vals = TEXT_PRESETS[key].values;
@@ -312,6 +407,7 @@ function setup() {
   ));
 
   applyTextPreset(currentTextPreset);
+  for (let i = 0; i < SLOT_COUNT; i++) savedSlots[i] = readSlot(i);
 
   const cnv = document.querySelector('canvas');
   cnv.addEventListener('touchstart',  onTouchStart, { passive: false });
@@ -548,39 +644,119 @@ function drawMenuIcons() {
   line(tx - 8, ty,     tx + 8, ty);
   line(tx - 8, ty + 6, tx + 5, ty + 6);
   noStroke();
-  fill(...T.menuText); textSize(10); textAlign(CENTER, TOP); text('TEXT', tx, ty + r + 3);
+  fill(...T.menuText); textSize(10); textAlign(CENTER, TOP); text('FILE', tx, ty + r + 3);
+}
+
+// FILE panel layout — shared by drawing and hit-testing.
+// Row 1: the built-in presets (incl. Custom). Row 2: SLOT_COUNT saved slots.
+const FILE_ROW_GAP = 12;
+function filePanelLayout() {
+  const presetKeys = Object.keys(TEXT_PRESETS);
+  const cols   = Math.max(presetKeys.length, SLOT_COUNT);
+  const rowH   = PREVIEW_H + PREVIEW_LABEL_H;
+  const panelW = cols * PREVIEW_W + (cols + 1) * PREVIEW_GAP;
+  const panelH = 8 + rowH + FILE_ROW_GAP + rowH + 8;
+  const panelX = ICON_TEXT_X - MENU_ICON_SIZE / 2 - 8;
+  const panelY = ICON_Y - MENU_ICON_SIZE / 2 - panelH - 6;
+  const colX = i => panelX + PREVIEW_GAP + i * (PREVIEW_W + PREVIEW_GAP);
+  const cards = [];
+  presetKeys.forEach((key, i) => cards.push({ kind: 'preset', key, x: colX(i), y: panelY + 8 }));
+  for (let i = 0; i < SLOT_COUNT; i++) cards.push({ kind: 'slot', index: i, x: colX(i), y: panelY + 8 + rowH + FILE_ROW_GAP });
+  return { panelX, panelY, panelW, panelH, cards };
+}
+
+function inRect(px, py, x, y, w, h) { return px >= x && px <= x + w && py >= y && py <= y + h; }
+
+// Small save button in the bottom-right corner of a filled slot card.
+const SAVE_BTN = 16;
+function saveBtnRect(card) { return { x: card.x + PREVIEW_W - SAVE_BTN - 3, y: card.y + PREVIEW_H - SAVE_BTN - 3 }; }
+
+function fitText(str, maxW) {
+  if (textWidth(str) <= maxW) return str;
+  while (str.length > 1 && textWidth(str + '…') > maxW) str = str.slice(0, -1);
+  return str + '…';
+}
+
+function drawCardPreview(x, y, values) {
+  fill(...T.vuGreen); textSize(10); textAlign(LEFT, TOP);  text(fitText(values[0], PREVIEW_W / 2 - 6), x + 5, y + 6);
+  fill(...T.vuRed);                 textAlign(RIGHT, TOP); text(fitText(values[1], PREVIEW_W / 2 - 6), x + PREVIEW_W - 5, y + 6);
+  fill(...T.menuText); textSize(9); textAlign(CENTER, TOP);
+  text(fitText(values[2], PREVIEW_W - 8), x + PREVIEW_W / 2, y + 22);
+  text(fitText(values[3], PREVIEW_W - 8), x + PREVIEW_W / 2, y + 34);
+  stroke(...T.midMarkColor); strokeWeight(1); line(x + 4, y + 46, x + PREVIEW_W - 4, y + 46); noStroke();
+  fill(...T.menuText); textSize(8); textAlign(LEFT, TOP);
+  text(fitText(values[4], PREVIEW_W - 26), x + 5, y + 50);
+  text(fitText(values[5], PREVIEW_W - 26), x + 5, y + 60);
+}
+
+function drawCardFrame(x, y, isSel, isHov) {
+  if (isSel) { stroke(...T.sliderFill); strokeWeight(3); }
+  else if (isHov) { stroke(...T.menuBorder); strokeWeight(1.5); }
+  else { noStroke(); }
+  fill(...T.bg); rect(x, y, PREVIEW_W, PREVIEW_H, 6); noStroke();
+}
+
+function drawSaveButton(card) {
+  const b = saveBtnRect(card), hov = inRect(mouseX, mouseY, b.x, b.y, SAVE_BTN, SAVE_BTN);
+  const flashing = slotSavedFlash.index === card.index && millis() < slotSavedFlash.until;
+  noStroke(); fill(...(hov ? T.menuHighlight : T.menuBg)); rect(b.x, b.y, SAVE_BTN, SAVE_BTN, 3);
+  if (flashing) {
+    fill(...T.vuGreen); textSize(13); textAlign(CENTER, CENTER); text('✓', b.x + SAVE_BTN / 2, b.y + SAVE_BTN / 2 + 1);
+    return;
+  }
+  // floppy-disk glyph
+  const gx = b.x + 3, gy = b.y + 3, g = SAVE_BTN - 6;
+  stroke(...T.menuText); strokeWeight(1.2); noFill(); rect(gx, gy, g, g, 1.5);
+  noStroke(); fill(...T.menuText);
+  rect(gx + 2.5, gy, g - 5, 3.5);
+  rect(gx + 2, gy + g - 4, g - 4, 4);
 }
 
 function drawTextDropdown() {
   push(); rectMode(CORNER);
-  const presetKeys = Object.keys(TEXT_PRESETS), numCards = presetKeys.length;
-  const panelW = numCards * PREVIEW_W + (numCards + 1) * PREVIEW_GAP;
-  const panelH = PREVIEW_H + PREVIEW_LABEL_H + 16;
-  const panelX = ICON_TEXT_X - MENU_ICON_SIZE / 2 - 8;
-  const panelY = ICON_Y - MENU_ICON_SIZE / 2 - panelH - 6;
-  const mb = T.menuBg; noStroke(); fill(mb[0], mb[1], mb[2], 240); rect(panelX, panelY, panelW, panelH, 10);
-  const mbr = T.menuBorder; stroke(mbr[0], mbr[1], mbr[2]); strokeWeight(1); noFill(); rect(panelX, panelY, panelW, panelH, 10); noStroke();
+  const L = filePanelLayout();
+  noStroke(); fill(...T.menuBg, 240); rect(L.panelX, L.panelY, L.panelW, L.panelH, 10);
+  stroke(...T.menuBorder); strokeWeight(1); noFill(); rect(L.panelX, L.panelY, L.panelW, L.panelH, 10);
+  const dividerY = L.panelY + 8 + PREVIEW_H + PREVIEW_LABEL_H + FILE_ROW_GAP / 2;
+  stroke(...T.menuBorder); line(L.panelX + 10, dividerY, L.panelX + L.panelW - 10, dividerY); noStroke();
 
-  for (let i = 0; i < numCards; i++) {
-    const key = presetKeys[i], pdata = TEXT_PRESETS[key];
-    const cardX = panelX + PREVIEW_GAP + i * (PREVIEW_W + PREVIEW_GAP), cardY = panelY + 8;
-    const isSel = currentTextPreset === key;
-    const isHov = mouseX >= cardX && mouseX <= cardX + PREVIEW_W && mouseY >= cardY && mouseY <= cardY + PREVIEW_H + PREVIEW_LABEL_H;
-    if (isSel) { const sf = T.sliderFill; stroke(sf[0], sf[1], sf[2]); strokeWeight(3); }
-    else if (isHov) { const mbr2 = T.menuBorder; stroke(mbr2[0], mbr2[1], mbr2[2]); strokeWeight(1.5); }
-    else { noStroke(); }
-    const bg = T.bg; fill(bg[0], bg[1], bg[2]); rect(cardX, cardY, PREVIEW_W, PREVIEW_H, 6); noStroke();
-    fill(T.vuGreen[0], T.vuGreen[1], T.vuGreen[2]); textSize(10); textAlign(LEFT, TOP); text(pdata.values[0], cardX + 5, cardY + 6);
-    fill(T.vuRed[0], T.vuRed[1], T.vuRed[2]); textAlign(RIGHT, TOP); text(pdata.values[1], cardX + PREVIEW_W - 5, cardY + 6);
-    const mt = T.menuText; fill(mt[0], mt[1], mt[2]); textSize(9); textAlign(CENTER, TOP);
-    text(pdata.values[2], cardX + PREVIEW_W / 2, cardY + 22);
-    text(pdata.values[3], cardX + PREVIEW_W / 2, cardY + 34);
-    const mc = T.midMarkColor; stroke(mc[0], mc[1], mc[2]); strokeWeight(1); line(cardX + 4, cardY + 46, cardX + PREVIEW_W - 4, cardY + 46); noStroke();
-    fill(mt[0], mt[1], mt[2]); textSize(8); textAlign(LEFT, TOP);
-    text(pdata.values[4], cardX + 5, cardY + 50);
-    text(pdata.values[5], cardX + 5, cardY + 60);
-    const labelCol = isSel ? T.sliderFill : T.menuText; fill(labelCol[0], labelCol[1], labelCol[2]); textSize(11); textAlign(CENTER, TOP); text(pdata.label, cardX + PREVIEW_W / 2, cardY + PREVIEW_H + 3);
-    if (isSel) { fill(255, 255, 255, 200); textSize(12); textAlign(RIGHT, TOP); text('✓', cardX + PREVIEW_W - 3, cardY + 3); }
+  for (const c of L.cards) {
+    const isHovCard = inRect(mouseX, mouseY, c.x, c.y, PREVIEW_W, PREVIEW_H + PREVIEW_LABEL_H);
+    const labelX = c.x + PREVIEW_W / 2, labelY = c.y + PREVIEW_H + 3;
+
+    if (c.kind === 'preset') {
+      const pdata = TEXT_PRESETS[c.key], isSel = currentTextPreset === c.key;
+      drawCardFrame(c.x, c.y, isSel, isHovCard);
+      drawCardPreview(c.x, c.y, pdata.values);
+      fill(...(isSel ? T.sliderFill : T.menuText)); textSize(11); textAlign(CENTER, TOP); text(pdata.label, labelX, labelY);
+      if (isSel) { fill(255, 255, 255, 200); textSize(12); textAlign(RIGHT, TOP); text('✓', c.x + PREVIEW_W - 3, c.y + 3); }
+      continue;
+    }
+
+    const slot = savedSlots[c.index], key = slotPresetKey(c.index), isSel = currentTextPreset === key;
+    const isNaming = slotNaming.index === c.index;
+    if (slot) {
+      drawCardFrame(c.x, c.y, isSel, isHovCard);
+      drawCardPreview(c.x, c.y, slot.values);
+      drawSaveButton(c);
+      if (isSel) { fill(255, 255, 255, 200); textSize(12); textAlign(RIGHT, TOP); text('✓', c.x + PREVIEW_W - 3, c.y + 3); }
+    } else {
+      drawCardFrame(c.x, c.y, false, isHovCard || isNaming);
+      fill(...T.menuBg, 150); rect(c.x, c.y, PREVIEW_W, PREVIEW_H, 6);   // mute the empty card
+      fill(...T.menuText, 120); textSize(26); textAlign(CENTER, CENTER); text('+', c.x + PREVIEW_W / 2, c.y + PREVIEW_H / 2);
+    }
+
+    // name field
+    textSize(11); textAlign(CENTER, TOP);
+    if (isNaming) {
+      stroke(...T.sliderFill); strokeWeight(1); fill(...T.bg); rect(c.x, labelY - 2, PREVIEW_W, PREVIEW_LABEL_H - 2, 4); noStroke();
+      const caret = (millis() % 1000 < 500) ? '|' : ' ';
+      fill(...T.labelColor); text(fitText(slotNaming.draft, PREVIEW_W - 12) + caret, labelX, labelY);
+    } else if (slot) {
+      fill(...(isSel ? T.sliderFill : T.menuText)); text(fitText(slot.name, PREVIEW_W - 4), labelX, labelY);
+    } else {
+      fill(...T.menuText, 130); text('+ name', labelX, labelY);
+    }
   }
   pop();
 }
@@ -637,16 +813,36 @@ function handlePointerMove(px, py) {
 // Returns true if the press was consumed by the menus.
 function handleMenuPress(px, py) {
   if (menuTextOpen) {
-    const presetKeys = Object.keys(TEXT_PRESETS);
-    const panelX2 = ICON_TEXT_X - MENU_ICON_SIZE / 2 - 8, panelH2 = PREVIEW_H + PREVIEW_LABEL_H + 16;
-    const panelY2 = ICON_Y - MENU_ICON_SIZE / 2 - panelH2 - 6;
-    for (let i = 0; i < presetKeys.length; i++) {
-      const cardX = panelX2 + PREVIEW_GAP + i * (PREVIEW_W + PREVIEW_GAP), cardY = panelY2 + 8;
-      if (px >= cardX && px <= cardX + PREVIEW_W && py >= cardY && py <= cardY + PREVIEW_H + PREVIEW_LABEL_H) {
-        applyTextPreset(presetKeys[i]); menuTextOpen = false; return true;
-      }
+    const L = filePanelLayout();
+    const inPanel = inRect(px, py, L.panelX, L.panelY, L.panelW, L.panelH);
+    const hitCard = L.cards.find(c => inRect(px, py, c.x, c.y, PREVIEW_W, PREVIEW_H + PREVIEW_LABEL_H));
+
+    // Clicking inside the name field being edited keeps editing; anywhere else commits it first.
+    if (slotNaming.index >= 0) {
+      if (hitCard && hitCard.kind === 'slot' && hitCard.index === slotNaming.index && py >= hitCard.y + PREVIEW_H) return true;
+      commitSlotName();
     }
-    menuTextOpen = false; return true;
+
+    if (!hitCard) {
+      if (!inPanel) menuTextOpen = false;   // outside (incl. the FILE icon): close; panel background: stay open
+      return true;
+    }
+
+    if (hitCard.kind === 'preset') { applyTextPreset(hitCard.key); menuTextOpen = false; return true; }
+
+    const i = hitCard.index, slot = savedSlots[i];
+    const onName = py >= hitCard.y + PREVIEW_H;
+    if (slot) {
+      const b = saveBtnRect(hitCard);
+      if (inRect(px, py, b.x, b.y, SAVE_BTN, SAVE_BTN)) {
+        if (confirm('Replace "' + slot.name + '" with what is on screen now?')) saveSlot(i, slot.name);
+        return true;
+      }
+      if (onName) { startSlotNaming(i); return true; }
+      loadSlot(i); menuTextOpen = false; return true;
+    }
+    startSlotNaming(i);   // empty slot: card or name both start naming
+    return true;
   }
   if (dist(px, py, ICON_APP_X, ICON_Y) < MENU_ICON_SIZE / 2 + 6) { setTheme(currentTheme === 'classic' ? 'modern' : 'classic'); menuTextOpen = false; return true; }
   if (dist(px, py, ICON_TEXT_X, ICON_Y) < MENU_ICON_SIZE / 2 + 6) { menuTextOpen = !menuTextOpen; return true; }
@@ -731,8 +927,17 @@ function onTouchEnd(e) { e.preventDefault(); for (const t of e.changedTouches) {
 // =====================================================================
 // KEY HANDLING
 // =====================================================================
-function keyTyped() { for (let lbl of editableLabels) { if (lbl.editing && !lbl.locked && key.length === 1) { lbl.appendChar(key); onLabelEdited(lbl); } } }
+function keyTyped() {
+  if (slotNaming.index >= 0) { if (key.length === 1 && slotNaming.draft.length < SLOT_NAME_MAX) slotNaming.draft += key; return false; }
+  for (let lbl of editableLabels) { if (lbl.editing && !lbl.locked && key.length === 1) { lbl.appendChar(key); onLabelEdited(lbl); } } }
 function keyPressed() {
+  if (slotNaming.index >= 0) {
+    // Only swallow editing keys: returning false for every key would also block keyTyped.
+    if (keyCode === BACKSPACE) { slotNaming.draft = slotNaming.draft.slice(0, -1); return false; }
+    if (keyCode === ENTER || keyCode === RETURN) { commitSlotName(); return false; }
+    if (keyCode === ESCAPE) { slotNaming = { index: -1, draft: '' }; return false; }
+    return;
+  }
   if (key === 'u' || key === 'U') SHOW_LORENZ_SCOPE = !SHOW_LORENZ_SCOPE;
   for (let lbl of editableLabels) {
     if (!lbl.editing) continue;
