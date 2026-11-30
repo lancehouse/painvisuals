@@ -167,6 +167,36 @@ const TEXT_PRESETS = {
   },
 };
 
+// 'Custom' preset: starts as a copy of 'Pain' and autosaves any label edits
+// to this browser's localStorage, so it can be reloaded on a later visit.
+const CUSTOM_KEY = 'protectometer:custom';
+TEXT_PRESETS['Custom'] = { label: 'Custom', values: loadCustomValues() };
+
+function loadCustomValues() {
+  const fallback = TEXT_PRESETS['Pain'].values.slice();
+  try {
+    const saved = JSON.parse(localStorage.getItem(CUSTOM_KEY));
+    if (Array.isArray(saved) && saved.length === fallback.length) return saved.map(String);
+  } catch (err) {}
+  return fallback;
+}
+
+function saveCustomValues() {
+  try { localStorage.setItem(CUSTOM_KEY, JSON.stringify(TEXT_PRESETS['Custom'].values)); }
+  catch (err) { console.warn('Custom text autosave failed:', err); }
+}
+
+// Called after any edit to a label's text. Only when 'Custom' has been chosen
+// from the menu is the on-screen text copied into it and autosaved; edits made
+// on any other preset are temporary and never change the saved presets.
+function onLabelEdited(lbl) {
+  if (currentTextPreset !== 'Custom') return;
+  const idx = editableLabels.indexOf(lbl);
+  if (!PRESET_LABEL_INDICES.includes(idx)) return;
+  TEXT_PRESETS['Custom'].values = PRESET_LABEL_INDICES.map(i => editableLabels[i].text);
+  saveCustomValues();
+}
+
 const PRESET_LABEL_INDICES = [0, 2, 3, 4, 5, 6, 7, 8, 9];
 
 function applyTextPreset(key) {
@@ -701,12 +731,12 @@ function onTouchEnd(e) { e.preventDefault(); for (const t of e.changedTouches) {
 // =====================================================================
 // KEY HANDLING
 // =====================================================================
-function keyTyped() { for (let lbl of editableLabels) { if (lbl.editing && !lbl.locked && key.length === 1) lbl.appendChar(key); } }
+function keyTyped() { for (let lbl of editableLabels) { if (lbl.editing && !lbl.locked && key.length === 1) { lbl.appendChar(key); onLabelEdited(lbl); } } }
 function keyPressed() {
   if (key === 'u' || key === 'U') SHOW_LORENZ_SCOPE = !SHOW_LORENZ_SCOPE;
   for (let lbl of editableLabels) {
     if (!lbl.editing) continue;
-    if (keyCode === BACKSPACE) { lbl.backspace(); return false; }
+    if (keyCode === BACKSPACE) { lbl.backspace(); onLabelEdited(lbl); return false; }
     if (keyCode === ENTER || keyCode === RETURN) lbl.stopEditing();
   }
 }
