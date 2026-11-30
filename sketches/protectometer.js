@@ -137,7 +137,7 @@ const ICON_APP_X  = 30;
 const ICON_TEXT_X = ICON_APP_X + MENU_ICON_SIZE + MENU_ICON_GAP;
 
 let menuTextOpen = false;
-let currentTextPreset = 'NOI Pain';
+let currentTextPreset = 'Pain';
 
 const TEXT_PRESETS = {
   'NOI Pain': {
@@ -280,6 +280,8 @@ function setup() {
     "Inspired and based on Moseley and Butler's Original Protectometer as Published by NOIGroup",
     245, KNOB_Y + KNOB_RADIUS + 70, 10, { center: true, locked: true }
   ));
+
+  applyTextPreset(currentTextPreset);
 
   const cnv = document.querySelector('canvas');
   cnv.addEventListener('touchstart',  onTouchStart, { passive: false });
