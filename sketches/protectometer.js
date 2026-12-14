@@ -424,12 +424,40 @@ function setup() {
 // =====================================================================
 let viewScale = 1;   // on-screen size / drawing size (<1 when shrunk to fit)
 
-// Shrink the canvas (never enlarge it) so it fits the window. It keeps drawing
-// at full size; only its CSS size changes. p5 maps mouse positions back for us,
-// and touchCanvasPos() already scales by the canvas's on-screen size.
+// Scale the canvas to fit the window: shrink on small screens, enlarge on big
+// ones (keeping a small margin so it isn't edge to edge). It keeps drawing at
+// its 1050×680 layout; only its CSS size changes. p5 maps mouse positions back
+// for us, and touchCanvasPos() already scales by the canvas's on-screen size.
+// When enlarged, the backing store is rendered at a matching higher pixel
+// density so it stays sharp instead of being blurrily stretched.
+const FIT_MARGIN = 0.95;   // fraction of the window used when enlarging
 function fitCanvas() {
   const cnv = document.querySelector('canvas');
-  viewScale = Math.min(1, window.innerWidth / CANVAS_WIDTH, window.innerHeight / CANVAS_HEIGHT);
+  const W = window.innerWidth, H = window.innerHeight;
+  const fit = Math.min(W / CANVAS_WIDTH, H / CANVAS_HEIGHT);
+  viewScale = fit > 1 ? Math.max(1, fit * FIT_MARGIN) : fit;
+
+  // Keep clear of the Back / Full screen buttons in the top-left corner. If the
+  // centred canvas would reach under them, shrink it just enough to clear them,
+  // either sideways or downward, whichever leaves it larger.
+  let btnRight = 0, btnBottom = 0;
+  for (const id of ['back', 'fullscreen']) {
+    const el = document.getElementById(id);
+    if (!el || getComputedStyle(el).display === 'none') continue;
+    const r = el.getBoundingClientRect();
+    btnRight = Math.max(btnRight, r.right + 10);
+    btnBottom = Math.max(btnBottom, r.bottom + 10);
+  }
+  const left = (W - CANVAS_WIDTH * viewScale) / 2, top = (H - CANVAS_HEIGHT * viewScale) / 2;
+  if (btnRight && left < btnRight && top < btnBottom) {
+    const clearSideways = (W - 2 * btnRight) / CANVAS_WIDTH;
+    const clearBelow    = (H - 2 * btnBottom) / CANVAS_HEIGHT;
+    viewScale = Math.max(0.1, Math.min(viewScale, Math.max(clearSideways, clearBelow)));
+  }
+
+  const density = Math.min(4, Math.round((window.devicePixelRatio || 1) * Math.max(1, viewScale) * 4) / 4);
+  if (density !== pixelDensity()) pixelDensity(density);   // resets the canvas's CSS size, so set it after
+
   cnv.style.width  = (CANVAS_WIDTH  * viewScale) + 'px';
   cnv.style.height = (CANVAS_HEIGHT * viewScale) + 'px';
   cnv.style.borderRadius = (15 * viewScale) + 'px';   // ≈ one VU light, as in the page CSS
@@ -455,6 +483,7 @@ function setupFullscreen() {
     const on = !!document.fullscreenElement;
     fullscreenBtn.textContent = on ? 'Exit full screen' : 'Full screen';
     if (!on) autoFullscreenDeclined = true;   // user left full screen: don't force it back...
+    fitCanvas();                               // button label width changed
   });
   matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
     if (e.matches) autoFullscreenDeclined = false;   // ...until the phone has been back in portrait
