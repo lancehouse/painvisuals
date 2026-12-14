@@ -5,14 +5,13 @@
 */
 
 // ---------------- TWEAKABLES ----------------
-let canvasW = 920, canvasH = 660;
+let canvasW = 800, canvasH = 480;   // cropped tight to the dial + its labels, so it scales up as large as possible
 let dialRadius = 340;                 // size of dial
-let framePadding = 30;                // padding inside the frame
 let dialCenterX, dialCenterY;         // computed in setup
 let canvasElem;                       // will hold canvas reference for DOM positioning
+let viewScale = 1;                    // on-screen size / drawing size (<1 when shrunk to fit a small screen)
 
 // Colors (vintage-ish palette)
-const FRAME_COLOR = '#0c0c0c';
 const DIAL_BG = [245, 230, 150];
 const Z_TOO_LITTLE = [250, 230, 160];
 const Z_SWEET = [240, 70, 120];
@@ -66,7 +65,7 @@ function setup() {
   if (document.fonts) document.fonts.load("16px 'Short Stack'"); // canvas text alone may not trigger the web font download
 
   dialCenterX = width / 2;
-  dialCenterY = height / 2 + 60;
+  dialCenterY = canvasH - 80;           // leaves room for the title just below the dial
   noSmooth();
 
   inputUnc = createInput(uncertaintyText);
@@ -95,7 +94,26 @@ function setup() {
   pauseBtn.mousePressed(togglePause);
   pauseBtn.hide(); // only relevant once the graph is shown
 
-  positionToolbar();
+  // Full screen hides the browser's address bar (Chrome on Android, desktop).
+  // iPhone Safari has no full-screen API for pages, so the button only appears
+  // where it can work.
+  if (document.fullscreenEnabled) {
+    fullscreenBtn = createButton('Full screen');
+    styleToolbarButton(fullscreenBtn);
+    fullscreenBtn.mousePressed(toggleFullscreen);
+    document.addEventListener('fullscreenchange', () => {
+      let on = !!document.fullscreenElement;
+      fullscreenBtn.html(on ? 'Exit full screen' : 'Full screen');
+      if (!on) autoFullscreenDeclined = true; // user left full screen: don't force it back...
+      positionToolbar();
+    });
+    // ...until they've turned the phone back to portrait
+    matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
+      if (e.matches) autoFullscreenDeclined = false;
+    });
+  }
+
+  fitCanvas();
 
   // p5 1.9.4 bug on touchscreen+mouse devices: each touch sets internal
   // `touchstart` / `touchend` flags that p5 only clears when the browser follows
@@ -114,7 +132,38 @@ function setup() {
   document.addEventListener('touchcancel', endInteraction);
 }
 
-function windowResized() { positionToolbar(); } // canvas is CSS-centred, so its page position moves
+// ---------------- Fit to screen / full screen ----------------
+let fullscreenBtn = null;
+let autoFullscreenDeclined = false;
+
+// Shrink the meter (never enlarge it) so it fits the window. The canvas keeps
+// drawing at its full size; only its on-screen CSS size changes, and p5 maps
+// pointer positions back to drawing coordinates for us.
+function fitCanvas() {
+  // the on-screen keyboard resizes the window while the label is being typed;
+  // hold the layout still until editing finishes (finish/cancel re-fit)
+  if (editingUnc) return;
+  let h = showGraph ? canvasH + GRAPH_H : canvasH;
+  viewScale = Math.min(1, window.innerWidth / canvasW, window.innerHeight / h);
+  canvasElem.elt.style.width  = (canvasW * viewScale) + 'px';
+  canvasElem.elt.style.height = (h * viewScale) + 'px';
+  positionToolbar();
+}
+
+function windowResized() { fitCanvas(); } // also fires on rotation and entering/leaving full screen
+
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
+
+// Phone turned to landscape: go full screen on the next tap. Browsers only allow
+// full screen in response to a tap, so this can't happen on rotation itself.
+function maybeAutoFullscreen() {
+  if (!fullscreenBtn || document.fullscreenElement || autoFullscreenDeclined) return;
+  if (!matchMedia('(pointer: coarse) and (orientation: landscape)').matches) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
 
 function styleToolbarButton(btn) {
   btn.elt.style.position = 'fixed';
@@ -160,8 +209,7 @@ function drawArcWord(str, centerAng, radius, txtSize, col) {
 }
 
 function draw() {
-  background(18);
-  drawFrame();
+  background(17); // = the page's #111, so the canvas edge is invisible
 
   noStroke();
   fill(DIAL_BG);
@@ -169,7 +217,6 @@ function draw() {
 
   drawZones();
   drawTicks();
-  drawLowerScoops();
   drawNeedle();
 
   fill(20);
@@ -181,25 +228,6 @@ function draw() {
 
   recordHistory();
   if (showGraph) drawGraphPanel();
-}
-
-function drawFrame() {
-  push();
-  translate(canvasW/2, canvasH/2); // fixed to the meter's own dimensions — not the p5 global
-                                    // width/height, which change when the graph panel resizes the canvas
-  noStroke();
-  fill(FRAME_COLOR);
-  rectMode(CENTER);
-  rect(0, 0, 380, 380, 8);
-  fill(40);
-  rect(0, 0, 380, 360, 6);
-  pop();
-
-  stroke(0, 60);
-  strokeWeight(2);
-  noFill();
-  ellipse(dialCenterX, dialCenterY, (dialRadius * 2) + 6);
-  noStroke();
 }
 
 function drawZones() {
@@ -253,18 +281,6 @@ function drawTicks() {
   pop();
 }
 
-function drawLowerScoops() {
-  push();
-  translate(dialCenterX, dialCenterY);
-  noStroke();
-  fill(18);
-  ellipse(-50, dialRadius * 0.34, 70, 46);
-  ellipse(50, dialRadius * 0.34, 70, 46);
-  fill(80);
-  arc(0, dialRadius * 0.42, 120, 60, 180, 360, CHORD);
-  pop();
-}
-
 function drawNeedle() {
   let ang = map(constrain(needleValue, 0, 100), 0, 100, -90, +90);
   push();
@@ -289,7 +305,7 @@ function drawLabels() {
   push();
   fill(240, 70, 120);
   textSize(32);
-  text('RETRAINING FOR CHANGE', dialCenterX, dialCenterY + 85);
+  text('RETRAINING FOR CHANGE', dialCenterX, dialCenterY + 48);
 
   textSize(22);
   text('+', dialCenterX + dialRadius - 28, dialCenterY - 8);
@@ -342,7 +358,7 @@ function drawHandles() {
 function updateCursor() {
   let c;
   if (draggingLow || draggingHigh) c = 'grabbing';
-  else if (!editingUnc && borderAt(mouseX, mouseY, BORDER_GRAB_MOUSE)) c = 'grab';
+  else if (!editingUnc && borderAt(mouseX, mouseY, BORDER_GRAB_MOUSE / viewScale)) c = 'grab';
   else c = 'default';
   if (canvasElem.elt.style.cursor !== c) canvasElem.elt.style.cursor = c;
 }
@@ -493,7 +509,7 @@ function toggleGraph() {
   graphToggleBtn.html(showGraph ? 'Hide graph' : 'Show graph');
   resizeCanvas(canvasW, showGraph ? canvasH + GRAPH_H : canvasH);
   if (showGraph) pauseBtn.show(); else pauseBtn.hide();
-  positionToolbar();
+  fitCanvas(); // resizeCanvas resets the CSS size; re-fit for the new height
 }
 
 function togglePause() {
@@ -508,10 +524,17 @@ function togglePause() {
 
 function positionToolbar() {
   let rect = canvasElem.elt.getBoundingClientRect();
-  graphToggleBtn.position(rect.left + 14, rect.top + 14);
-  // sit to the right of the graph toggle button, same row
-  let toggleW = graphToggleBtn.elt.getBoundingClientRect().width;
-  pauseBtn.position(rect.left + 14 + toggleW + 8, rect.top + 14);
+  // one row along the canvas's top-left, kept clear of the page's Back link
+  // (which can overlap the canvas once it is shrunk to fill a phone screen)
+  let back = document.getElementById('back');
+  let x = rect.left + 14;
+  if (back) x = Math.max(x, back.getBoundingClientRect().right + 8);
+  let y = Math.max(rect.top + 14, 14);
+  for (let btn of [graphToggleBtn, pauseBtn, fullscreenBtn]) {
+    if (!btn || btn.elt.style.display === 'none') continue;
+    btn.position(x, y);
+    x += btn.elt.getBoundingClientRect().width + 8;
+  }
 }
 
 function getPointer(e) {
@@ -568,7 +591,8 @@ function startInteraction(x, y, isTouch) {
   endInteraction(); // never carry a drag over from a missed release
 
   // a press on (or near) a zone border drags that border; anywhere else moves the needle
-  let border = borderAt(x, y, isTouch ? BORDER_GRAB_TOUCH : BORDER_GRAB_MOUSE);
+  // tolerances are on-screen pixels, so widen them when the meter is shrunk
+  let border = borderAt(x, y, (isTouch ? BORDER_GRAB_TOUCH : BORDER_GRAB_MOUSE) / viewScale);
   if (border === 'low')  { draggingLow = true;  return true; }
   if (border === 'high') { draggingHigh = true; return true; }
 
@@ -623,7 +647,7 @@ function touchStarted() {
   return false;
 }
 function touchMoved()  { let p = getPointer(); dragInteraction(p.x, p.y); return false; }
-function touchEnded()  { endInteraction(); return false; }
+function touchEnded()  { endInteraction(); maybeAutoFullscreen(); return false; }
 
 // Dial value (0..100) for a pointer position. Below the dial's flat edge the
 // pointer pins to the nearer end: atan2 gives +90..180 on the lower left, which
@@ -653,9 +677,9 @@ function startEditingUnc() {
   inputUnc.show();
 
   textSize(32);
-  let w = max(80, textWidth(uncertaintyText) + 20);
-  inputUnc.size(w, 36);
-  inputUnc.elt.style.fontSize = "32px";
+  let w = max(80, textWidth(uncertaintyText) + 20) * viewScale;
+  inputUnc.size(w, 36 * viewScale);
+  inputUnc.elt.style.fontSize = (32 * viewScale) + "px";
 
   let outerR = dialRadius + 20;
   let centerAng = -90;
@@ -663,10 +687,10 @@ function startEditingUnc() {
   let cy = dialCenterY + sin(centerAng) * outerR;
 
   let rect = canvasElem.elt.getBoundingClientRect();
-  let pageX = rect.left + cx;
-  let pageY = rect.top + cy - 16;
+  let pageX = rect.left + cx * viewScale;
+  let pageY = rect.top + (cy - 34) * viewScale;
 
-  inputUnc.position(pageX - w / 2, pageY - 18);
+  inputUnc.position(pageX - w / 2, pageY);
   inputUnc.elt.focus();
   inputUnc.elt.select();
 }
@@ -676,11 +700,13 @@ function finishEditingUnc() {
   uncertaintyText = inputUnc.value();
   editingUnc = false;
   inputUnc.hide();
+  fitCanvas();
 }
 
 function cancelEditingUnc() {
   editingUnc = false;
   inputUnc.hide();
+  fitCanvas();
 }
 
 function keyPressed() {
