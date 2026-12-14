@@ -137,15 +137,23 @@ function setup() {
 let fullscreenBtn = null;
 let autoFullscreenDeclined = false;
 
-// Shrink the meter (never enlarge it) so it fits the window. The canvas keeps
-// drawing at its full size; only its on-screen CSS size changes, and p5 maps
-// pointer positions back to drawing coordinates for us.
+// Scale the meter to fit the window: shrink on small screens, enlarge on big
+// ones (keeping a small margin so it isn't edge to edge). It keeps drawing at
+// its 800×480 layout; only its on-screen CSS size changes, and p5 maps pointer
+// positions back to drawing coordinates for us. When enlarged, the canvas is
+// rendered at a matching higher pixel density so it stays sharp.
+const FIT_MARGIN = 0.95;   // fraction of the window used when enlarging
 function fitCanvas() {
   // the on-screen keyboard resizes the window while the label is being typed;
   // hold the layout still until editing finishes (finish/cancel re-fit)
   if (editingUnc) return;
   let h = showGraph ? canvasH + GRAPH_H : canvasH;
-  viewScale = Math.min(1, window.innerWidth / canvasW, window.innerHeight / h);
+  let fit = Math.min(window.innerWidth / canvasW, window.innerHeight / h);
+  viewScale = fit > 1 ? Math.max(1, fit * FIT_MARGIN) : fit;
+
+  let density = Math.min(4, Math.round((window.devicePixelRatio || 1) * Math.max(1, viewScale) * 4) / 4);
+  if (density !== pixelDensity()) pixelDensity(density); // resets the canvas's CSS size, so set it after
+
   canvasElem.elt.style.width  = (canvasW * viewScale) + 'px';
   canvasElem.elt.style.height = (h * viewScale) + 'px';
   positionToolbar();
