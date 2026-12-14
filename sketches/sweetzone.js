@@ -87,11 +87,11 @@ function setup() {
 
   graphToggleBtn = createButton('Show graph');
   styleToolbarButton(graphToggleBtn);
-  graphToggleBtn.mousePressed(toggleGraph);
+  graphToggleBtn.elt.addEventListener('click', toggleGraph);
 
   pauseBtn = createButton('Pause');
   styleToolbarButton(pauseBtn);
-  pauseBtn.mousePressed(togglePause);
+  pauseBtn.elt.addEventListener('click', togglePause);
   pauseBtn.hide(); // only relevant once the graph is shown
 
   // Full screen hides the browser's address bar (Chrome on Android, desktop).
@@ -100,7 +100,7 @@ function setup() {
   if (document.fullscreenEnabled) {
     fullscreenBtn = createButton('Full screen');
     styleToolbarButton(fullscreenBtn);
-    fullscreenBtn.mousePressed(toggleFullscreen);
+    fullscreenBtn.elt.addEventListener('click', toggleFullscreen);
     document.addEventListener('fullscreenchange', () => {
       let on = !!document.fullscreenElement;
       fullscreenBtn.html(on ? 'Exit full screen' : 'Full screen');
@@ -111,6 +111,7 @@ function setup() {
     matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
       if (e.matches) autoFullscreenDeclined = false;
     });
+    document.addEventListener('touchend', maybeAutoFullscreen, true);
   }
 
   fitCanvas();
@@ -159,7 +160,10 @@ function toggleFullscreen() {
 
 // Phone turned to landscape: go full screen on the next tap. Browsers only allow
 // full screen in response to a tap, so this can't happen on rotation itself.
-function maybeAutoFullscreen() {
+// Taps on buttons, links and the label editor are left alone, so this never
+// fights the Full screen button.
+function maybeAutoFullscreen(e) {
+  if (e && e.target.closest && e.target.closest('a, button, input')) return;
   if (!fullscreenBtn || document.fullscreenElement || autoFullscreenDeclined) return;
   if (!matchMedia('(pointer: coarse) and (orientation: landscape)').matches) return;
   document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
@@ -637,7 +641,13 @@ function mouseDragged(e) {
 }
 function mouseReleased() { endInteraction(); }
 
-function touchStarted() {
+// p5 delivers every touch on the page here. Only handle touches that start on
+// the meter: returning false (preventDefault) for a touch on a toolbar button
+// would swallow its click, so buttons never responded to touch.
+const onMeter = (e) => !e || e.target === canvasElem.elt;
+
+function touchStarted(e) {
+  if (!onMeter(e)) return;
   let p = getPointer();
   let outerR = dialRadius + 20;
   if (hitTestArcWord(uncertaintyText, -90, outerR, 32, p.x, p.y)) {
@@ -646,8 +656,8 @@ function touchStarted() {
   startInteraction(p.x, p.y, true);
   return false;
 }
-function touchMoved()  { let p = getPointer(); dragInteraction(p.x, p.y); return false; }
-function touchEnded()  { endInteraction(); maybeAutoFullscreen(); return false; }
+function touchMoved(e)  { if (!onMeter(e)) return; let p = getPointer(); dragInteraction(p.x, p.y); return false; }
+function touchEnded(e)  { if (!onMeter(e)) return; endInteraction(); return false; }
 
 // Dial value (0..100) for a pointer position. Below the dial's flat edge the
 // pointer pins to the nearer end: atan2 gives +90..180 on the lower left, which

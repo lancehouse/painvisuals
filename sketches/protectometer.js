@@ -414,6 +414,60 @@ function setup() {
   cnv.addEventListener('touchmove',   onTouchMove,  { passive: false });
   cnv.addEventListener('touchend',    onTouchEnd,   { passive: false });
   cnv.addEventListener('touchcancel', onTouchEnd,   { passive: false });
+
+  setupFullscreen();
+  fitCanvas();
+}
+
+// =====================================================================
+// FIT TO SCREEN / FULL SCREEN
+// =====================================================================
+let viewScale = 1;   // on-screen size / drawing size (<1 when shrunk to fit)
+
+// Shrink the canvas (never enlarge it) so it fits the window. It keeps drawing
+// at full size; only its CSS size changes. p5 maps mouse positions back for us,
+// and touchCanvasPos() already scales by the canvas's on-screen size.
+function fitCanvas() {
+  const cnv = document.querySelector('canvas');
+  viewScale = Math.min(1, window.innerWidth / CANVAS_WIDTH, window.innerHeight / CANVAS_HEIGHT);
+  cnv.style.width  = (CANVAS_WIDTH  * viewScale) + 'px';
+  cnv.style.height = (CANVAS_HEIGHT * viewScale) + 'px';
+  cnv.style.borderRadius = (15 * viewScale) + 'px';   // ≈ one VU light, as in the page CSS
+}
+function windowResized() { fitCanvas(); }   // also fires on rotation and entering/leaving full screen
+
+// Full screen hides the browser's address bar (Chrome on Android, desktop).
+// iPhone Safari has no full-screen API for pages, so the button only appears
+// where it can work. It sits under the Back link, clear of the meter.
+let fullscreenBtn = null;
+let autoFullscreenDeclined = false;
+
+function setupFullscreen() {
+  if (!document.fullscreenEnabled) return;
+  fullscreenBtn = document.getElementById('fullscreen');
+  if (!fullscreenBtn) return;
+  fullscreenBtn.style.display = 'block';
+  fullscreenBtn.addEventListener('click', () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', () => {
+    const on = !!document.fullscreenElement;
+    fullscreenBtn.textContent = on ? 'Exit full screen' : 'Full screen';
+    if (!on) autoFullscreenDeclined = true;   // user left full screen: don't force it back...
+  });
+  matchMedia('(orientation: portrait)').addEventListener('change', (e) => {
+    if (e.matches) autoFullscreenDeclined = false;   // ...until the phone has been back in portrait
+  });
+  // Phone in landscape: the first tap anywhere goes full screen. Browsers only
+  // allow full screen in response to a tap, so it can't happen on rotation itself.
+  // Taps on links/buttons are left alone, so this never fights the button.
+  document.addEventListener('touchend', (e) => {
+    if (e.target.closest && e.target.closest('a, button')) return;
+    if (document.fullscreenElement || autoFullscreenDeclined) return;
+    if (!matchMedia('(pointer: coarse) and (orientation: landscape)').matches) return;
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }, true);
 }
 
 // =====================================================================

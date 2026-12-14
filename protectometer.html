@@ -26,9 +26,30 @@
       backdrop-filter: blur(6px);
       transition: color 0.15s, background 0.15s;
     }
-    #back:hover {
+    #back:hover, #fullscreen:hover {
       color: rgba(255,255,255,0.9);
       background: rgba(0,0,0,0.65);
+    }
+
+    /* Same look as Back, stacked under it; shown by the sketch only where full screen is supported */
+    #fullscreen {
+      display: none;
+      position: fixed;
+      top: 50px;
+      left: 14px;
+      z-index: 1000;
+      font-family: 'DM Mono', monospace, monospace;
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: rgba(255,255,255,0.55);
+      background: rgba(0,0,0,0.45);
+      border: 0.5px solid rgba(255,255,255,0.15);
+      border-radius: 100px;
+      padding: 6px 14px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: color 0.15s, background 0.15s;
     }
 
     canvas {
@@ -44,6 +65,7 @@
 <body>
 
   <a id="back" href="index.html">← Back</a>
+  <button id="fullscreen" type="button">Full screen</button>
 
   <script>window.va = window.va || function(){(window.vaq=window.vaq||[]).push(arguments);};</script>
   <script defer src="/_vercel/insights/script.js"></script>
