@@ -1,0 +1,40 @@
+Pain Visuals — https://painvisuals.com
+Copyright © Lance House
+
+Except where noted below, the sketches, code, images and text in this
+project are licensed under the Creative Commons
+Attribution-NonCommercial-ShareAlike 3.0 Unported licence (CC BY-NC-SA 3.0).
+
+  Summary:  https://creativecommons.org/licenses/by-nc-sa/3.0/
+  Full legal code:  https://creativecommons.org/licenses/by-nc-sa/3.0/legalcode
+
+The sketches were first published on OpenProcessing under the same licence:
+https://openprocessing.org/@u544472
+
+In short, you may copy, share and adapt this work, provided that you:
+
+  - Attribution: credit Lance House, link to https://painvisuals.com (or the
+    original OpenProcessing sketch), link to the licence, and say if you
+    made changes.
+  - NonCommercial: do not use it for commercial purposes.
+  - ShareAlike: release any adapted version under this same licence.
+
+Suggested credit line:
+
+  "Based on [sketch name] by Lance House (https://painvisuals.com),
+   licensed under CC BY-NC-SA 3.0. Modified by [your name]."
+
+The summary above is a convenience only; the legal code is what applies.
+
+Exceptions
+----------
+
+- PhysioKB clinical content (physiokb.html, physiokb-background.html) is
+  adapted from Physiopedia (https://www.physio-pedia.com), which is licensed
+  CC BY-SA. As a derivative, that content is licensed under Creative Commons
+  Attribution-ShareAlike 4.0 (CC BY-SA 4.0):
+  https://creativecommons.org/licenses/by-sa/4.0/
+
+- Third-party material is covered by its own licence, not this one:
+  p5.js (LGPL-2.1, loaded from a CDN), Google Fonts (SIL Open Font
+  Licence), and the Buy Me a Coffee button image.

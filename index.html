@@ -307,6 +307,10 @@
       font-family: var(--mono);
     }
 
+    footer .licence { margin-top: 0.6rem; line-height: 1.8; color: var(--muted); }
+    footer .licence a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    footer .licence a:hover { color: var(--text, #cdd2e8); }
+
     /* ── Responsive ──────────────────────────── */
     @media (max-width: 640px) {
       header { padding: 2.5rem 1.25rem 2rem; }
@@ -459,6 +463,12 @@
 
   <footer>
     painvisuals.com &nbsp;·&nbsp; built with p5.js
+    <div class="licence">
+      © Lance House &nbsp;·&nbsp; Licensed under
+      <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noopener license">CC BY-NC-SA 3.0</a>
+      except where noted &nbsp;·&nbsp;
+      <a href="https://openprocessing.org/@u544472" target="_blank" rel="noopener">Original sketches on OpenProcessing</a>
+    </div>
     <div style="margin-top: 1rem;">
       <a href="https://buymeacoffee.com/lancehouse" target="_blank" rel="noopener">
         <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" style="height: 60px; border-radius: 8px;" />
