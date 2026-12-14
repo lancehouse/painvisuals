@@ -1,7 +1,7 @@
 /*
  Vintage VU-style Half-Moon Meter with Editable "UNCERTAINTY"
  - Click / tap the curved "UNCERTAINTY" word to edit it (desktop & touch)
- - Everything else (drag handles, needle, keys, wheel, visuals) unchanged
+ - Press anywhere along a zone border to drag it; press elsewhere to move the needle
 */
 
 // ---------------- TWEAKABLES ----------------
@@ -96,7 +96,25 @@ function setup() {
   pauseBtn.hide(); // only relevant once the graph is shown
 
   positionToolbar();
+
+  // p5 1.9.4 bug on touchscreen+mouse devices: each touch sets internal
+  // `touchstart` / `touchend` flags that p5 only clears when the browser follows
+  // up with emulated mouse events. We preventDefault touches, so those never
+  // come, the flags stick, and p5 then swallows every real mouse press/release
+  // (drags never end). A real mouse event means no touch is in progress, so
+  // clear both flags in the capture phase, before p5's own handlers run.
+  const clearTouchFlags = () => {
+    if (p5.instance) { p5.instance.touchstart = false; p5.instance.touchend = false; }
+  };
+  window.addEventListener('mousedown', clearTouchFlags, true);
+  window.addEventListener('mouseup', clearTouchFlags, true);
+
+  // switching window/tab mid-drag means the release never arrives
+  window.addEventListener('blur', endInteraction);
+  document.addEventListener('touchcancel', endInteraction);
 }
+
+function windowResized() { positionToolbar(); } // canvas is CSS-centred, so its page position moves
 
 function styleToolbarButton(btn) {
   btn.elt.style.position = 'fixed';
@@ -159,6 +177,7 @@ function draw() {
 
   drawLabels();
   drawHandles();
+  updateCursor();
 
   recordHistory();
   if (showGraph) drawGraphPanel();
@@ -317,6 +336,15 @@ function drawHandles() {
 
   fill(200, 80, 80);
   ellipse(hx, hy, 12);
+}
+
+// Mouse users get a grab cursor over a border so they can see it's draggable.
+function updateCursor() {
+  let c;
+  if (draggingLow || draggingHigh) c = 'grabbing';
+  else if (!editingUnc && borderAt(mouseX, mouseY, BORDER_GRAB_MOUSE)) c = 'grab';
+  else c = 'default';
+  if (canvasElem.elt.style.cursor !== c) canvasElem.elt.style.cursor = c;
 }
 
 function recordHistory() {
@@ -512,24 +540,45 @@ function hitTestArcWord(str, centerAng, radius, txtSize, mx, my) {
   return false;
 }
 
-function startInteraction(x, y) {
+// Grab tolerance (px, measured perpendicular to the border line). Fingers get
+// a wider band than a mouse pointer. Close to the hub every border converges,
+// so presses there always go to the needle instead.
+const BORDER_GRAB_MOUSE = 10;
+const BORDER_GRAB_TOUCH = 20;
+const BORDER_MIN_R = 45;
+
+// Which zone border (if any) lies under (x, y)? Returns 'low', 'high' or null.
+// The whole radial border counts, from near the hub out past the rim.
+function borderAt(x, y, tol) {
+  let dx = x - dialCenterX, dy = y - dialCenterY;
+  let best = null, bestDist = tol;
+  for (let which of ['low', 'high']) {
+    let ang = map(which === 'low' ? lowBoundary : highBoundary, 0, 100, -180, 0);
+    let ux = cos(ang), uy = sin(ang);
+    let along = dx * ux + dy * uy;               // distance out along the border
+    if (along < BORDER_MIN_R || along > dialRadius + tol) continue;
+    let across = abs(dx * uy - dy * ux);         // distance off the border line
+    if (across < bestDist) { bestDist = across; best = which; }
+  }
+  return best;
+}
+
+function startInteraction(x, y, isTouch) {
   if (editingUnc) return;
+  endInteraction(); // never carry a drag over from a missed release
+
+  // a press on (or near) a zone border drags that border; anywhere else moves the needle
+  let border = borderAt(x, y, isTouch ? BORDER_GRAB_TOUCH : BORDER_GRAB_MOUSE);
+  if (border === 'low')  { draggingLow = true;  return true; }
+  if (border === 'high') { draggingHigh = true; return true; }
 
   let d = dist(x, y, dialCenterX, dialCenterY);
   if (d < dialRadius + 8 && y < dialCenterY + 20) {
     draggingNeedle = true;
     updateNeedleFromPos(x, y);
+    return true;
   }
-
-  let lowAng = map(lowBoundary, 0, 100, -180, 0);
-  let lx = dialCenterX + cos(lowAng) * dialRadius;
-  let ly = dialCenterY + sin(lowAng) * dialRadius;
-  if (dist(x, y, lx, ly) < 14) { draggingLow = true; }
-
-  let highAng = map(highBoundary, 0, 100, -180, 0);
-  let hx = dialCenterX + cos(highAng) * dialRadius;
-  let hy = dialCenterY + sin(highAng) * dialRadius;
-  if (dist(x, y, hx, hy) < 14) { draggingHigh = true; }
+  return false;
 }
 
 function dragInteraction(x, y) {
@@ -552,9 +601,16 @@ function mousePressed() {
     // move focus back to the page and immediately blur (close) the input
     startEditingUnc(); return false;
   }
-  startInteraction(p.x, p.y);
+  // When a drag starts, block the mousedown default: otherwise a double-click
+  // selects page text and the next press-and-drag becomes a native drag-and-drop,
+  // which stops normal mouse events (and the release) from reaching the sketch.
+  if (startInteraction(p.x, p.y, false)) return false;
 }
-function mouseDragged() { let p = getPointer(); dragInteraction(p.x, p.y); }
+function mouseDragged(e) {
+  // button no longer held (released outside the window): drop the drag
+  if (e && e.buttons === 0) { endInteraction(); return; }
+  let p = getPointer(); dragInteraction(p.x, p.y);
+}
 function mouseReleased() { endInteraction(); }
 
 function touchStarted() {
@@ -563,23 +619,29 @@ function touchStarted() {
   if (hitTestArcWord(uncertaintyText, -90, outerR, 32, p.x, p.y)) {
     startEditingUnc(); return false;
   }
-  startInteraction(p.x, p.y);
+  startInteraction(p.x, p.y, true);
   return false;
 }
 function touchMoved()  { let p = getPointer(); dragInteraction(p.x, p.y); return false; }
 function touchEnded()  { endInteraction(); return false; }
 
-function updateNeedleFromPos(mx, my) {
+// Dial value (0..100) for a pointer position. Below the dial's flat edge the
+// pointer pins to the nearer end: atan2 gives +90..180 on the lower left, which
+// a plain constrain(-180, 0) would clamp to 0° (= 100), flinging a left-side
+// drag over to the far right.
+function valueFromPos(mx, my) {
   let ang = atan2(my - dialCenterY, mx - dialCenterX);
-  ang = constrain(ang, -180, 0);
-  needleValue = map(ang, -180, 0, 0, 100);
-  needleValue = constrain(needleValue, 0, 100);
+  if (ang > 90) ang = -180;
+  else if (ang > 0) ang = 0;
+  return constrain(map(ang, -180, 0, 0, 100), 0, 100);
+}
+
+function updateNeedleFromPos(mx, my) {
+  needleValue = valueFromPos(mx, my);
 }
 
 function updateBoundaryFromPos(mx, my, which) {
-  let ang = atan2(my - dialCenterY, mx - dialCenterX);
-  ang = constrain(ang, -180, 0);
-  let val = map(ang, -180, 0, 0, 100);
+  let val = valueFromPos(mx, my);
   if (which === 'low') { lowBoundary = constrain(val, 0, highBoundary - 5); }
   else if (which === 'high') { highBoundary = constrain(val, lowBoundary + 5, 100); }
 }
